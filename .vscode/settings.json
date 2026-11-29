@@ -1,0 +1,5 @@
+{
+    "python.analysis.extraPaths": [
+        "./src/exercise2/src"
+    ]
+}
