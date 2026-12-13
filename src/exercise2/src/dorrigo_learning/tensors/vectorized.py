@@ -101,8 +101,10 @@ class TensorMLP(nn.Module):
         """Return [B, n_classes] logits from [B, n_inputs] features."""
         # TODO: affine_forward -> relu -> affine_forward.
         # Do not apply softmax here: the loss expects raw logits.
-        raise NotImplementedError("Exercise 006C: implement MLP forward")
-
+        x = affine_forward(x, self.w1, self.b1)
+        x = x.relu()
+        x = affine_forward(x, self.w2, self.b2)
+        return x
 
 def train_step(
     model: TensorMLP,
@@ -119,9 +121,12 @@ def train_step(
     if not math.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning_rate must be finite and positive")
 
-    # TODO: model.zero_grad(set_to_none=True)
-    # TODO: logits = model(inputs); loss = stable_cross_entropy(...)
-    # TODO: loss.backward()
-    # TODO: under torch.no_grad(): update each parameter using p.grad
-    # TODO: return float(loss.item())
-    raise NotImplementedError("Exercise 006D: implement one training step")
+    model.zero_grad(set_to_none=True)
+    logits = model(inputs)
+    loss = stable_cross_entropy(logits, targets)
+    loss.backward()
+    with torch.no_grad():
+        for p in model.parameters():
+            if p.grad is not None:
+                p.add_(p.grad, alpha=-learning_rate)
+    return float(loss.item())
