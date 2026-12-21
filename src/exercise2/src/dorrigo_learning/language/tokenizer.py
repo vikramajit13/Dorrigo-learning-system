@@ -16,12 +16,32 @@ class CharTokenizer:
     def vocab_size(self) -> int:
         return len(self.vocab)
 
+    
     def encode(self, text: str) -> list[int]:
-        """Convert characters to integer token IDs. Reject unknown characters."""
-        # TODO: use self.stoi; raise ValueError for a character not in the vocabulary.
-        raise NotImplementedError("Exercise 007A: encode")
+        ids = []
+
+        for char in text:
+            if char not in self.stoi:
+                raise ValueError(
+                    f"Character {char!r} not in vocabulary"
+                )
+
+            ids.append(self.stoi[char])
+
+        return ids
+
 
     def decode(self, ids: Sequence[int]) -> str:
-        """Convert IDs back to original characters. Reject invalid IDs."""
-        # TODO: use self.itos; return the joined string.
-        raise NotImplementedError("Exercise 007A: decode")
+        chars = []
+
+        for token_id in ids:
+            if token_id not in self.itos:
+                raise ValueError(
+                    f"Token ID {token_id} not in vocabulary"
+                )
+
+            chars.append(self.itos[token_id])
+
+        return "".join(chars)
+
+            

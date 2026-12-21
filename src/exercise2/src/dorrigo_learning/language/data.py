@@ -15,12 +15,15 @@ def split_corpus(text: str, train_fraction: float = 0.9) -> tuple[str, str]:
     if cut < 2 or len(text) - cut < 2:
         raise ValueError("Each split must have at least two characters")
     # TODO: return a train prefix and validation suffix, preserving every character.
-    raise NotImplementedError("Exercise 007B: split_corpus")
+    train_text = text[:cut]
+    val_text = text[cut:]
+    return train_text, val_text
 
 
 def make_next_token_pairs(ids: Sequence[int]) -> tuple[Tensor, Tensor]:
     """Given [a,b,c], return long tensors inputs=[a,b], targets=[b,c]."""
     if len(ids) < 2:
         raise ValueError("At least two tokens are required")
-    # TODO: produce 1D torch.long input and target tensors, no data leakage.
-    raise NotImplementedError("Exercise 007B: make_next_token_pairs")
+    inputs = torch.tensor(ids[:-1], dtype=torch.long)
+    targets = torch.tensor(ids[1:], dtype=torch.long)
+    return inputs, targets
