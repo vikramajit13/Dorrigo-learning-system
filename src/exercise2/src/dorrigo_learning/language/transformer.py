@@ -28,17 +28,41 @@ def split_heads(x: Tensor, num_heads: int) -> Tensor:
     Use reshape then transpose/permute, WITHOUT a loop over heads.
     """
     # TODO (010A1)
-    raise NotImplementedError("Exercise 010A1: split_heads")
+    if x.ndim != 3:
+        raise ValueError("Input tensor x must have 3 dimensions [B, T, D]")
+    B, T, D = x.shape
+    if num_heads <= 0:
+        raise ValueError("num_heads must be a positive integer")
+    if D % num_heads != 0:
+        raise ValueError("The last dimension D must be divisible by num_heads")
+    d_k = D // num_heads
+    # Reshape to [B, T, H, d_k]
+    x_reshaped = x.reshape(B, T, num_heads, d_k)
+    # Transpose to [B, H, T, d_k]
+    x_transposed = x_reshaped.permute(0, 2, 1, 3)
+    return x_transposed
+    #raise NotImplementedError("Exercise 010A1: split_heads")
 
 
 def merge_heads(x: Tensor) -> Tensor:
-    """Part A2. [B,H,T,d] -> [B,T,H*d].
+    """[B,H,T,d] -> [B,T,H*d]."""
 
-    Restore token-first layout; note that transpose creates a non-contiguous
-    view, so .reshape(...) is safer than .view(...) here.
-    """
-    # TODO (010A2)
-    raise NotImplementedError("Exercise 010A2: merge_heads")
+    if x.ndim != 4:
+        raise ValueError(
+            "Input tensor must have shape [B,H,T,d]"
+        )
+
+    B, H, T, d = x.shape
+
+    # Restore token-first dimension order
+    x = x.permute(0, 2, 1, 3)  # [B,T,H,d]
+
+    # Combine the head and feature dimensions
+    x = x.reshape(B, T, H * d)  # [B,T,D]
+
+    return x
+
+    #raise NotImplementedError("Exercise 010A2: merge_heads")
 
 
 class MultiHeadCausalSelfAttention(nn.Module):
@@ -78,7 +102,36 @@ class MultiHeadCausalSelfAttention(nn.Module):
         as the bool mask, broadcast against [B,H,T,T].
         """
         # TODO (010B)
-        raise NotImplementedError("Exercise 010B: MultiHeadCausalSelfAttention.forward")
+        if x.ndim != 3:
+            raise ValueError("Input tensor x must have 3 dimensions [B, T, D]")
+        B, T, D = x.shape
+        if T < 1:
+            raise ValueError("Sequence length T must be at least 1")
+        if D != self.d_model:
+            raise ValueError(f"Last dimension D must be equal to d_model ({self.d_model})")
+
+        # 2. Project Q,K,V
+        Q = x @ self.w_q
+        K = x @ self.w_k
+        V = x @ self.w_v
+
+        # 3. Split heads
+        Q = split_heads(Q, self.num_heads)
+        K = split_heads(K, self.num_heads)
+        V = split_heads(V, self.num_heads)
+
+        # 4. Compute attention scores
+        scores = Q @ K.transpose(-2, -1) / math.sqrt(self.head_dim)
+        mask = torch.triu(torch.ones(T, T, device=x.device, dtype=torch.bool), diagonal=1)
+        scores.masked_fill_(mask, float("-inf"))
+
+        # 5. Compute attention weights and context
+        weights = F.softmax(scores, dim=-1)
+        context = weights @ V
+
+        # 6. Merge heads and project output
+        output = merge_heads(context) @ self.w_o
+        return output
 
 
 class FeatureLayerNorm(nn.Module):
@@ -106,8 +159,16 @@ class FeatureLayerNorm(nn.Module):
         y = (x-mu)/sqrt(var+eps) * weight + bias
         Compare against F.layer_norm(x, (D,), weight, bias, eps).
         """
+        
+        
         # TODO (010C)
-        raise NotImplementedError("Exercise 010C: FeatureLayerNorm.forward")
+        mu = x.mean(dim=-1, keepdim=True)
+        var = ((x - mu) ** 2).mean(dim=-1, keepdim=True)
+        y = (x - mu) / torch.sqrt(var + self.eps)
+        y = y * self.weight + self.bias
+       
+        return y
+        
 
 
 class FeedForward(nn.Module):
@@ -128,7 +189,10 @@ class FeedForward(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         """Part D. [B,T,D] -> GELU(x @ w1 + b1) @ w2 + b2 -> [B,T,D]."""
         # TODO (010D)
-        raise NotImplementedError("Exercise 010D: FeedForward.forward")
+        Gelu = F.gelu(x @ self.w1 + self.b1)
+        output = Gelu @ self.w2 + self.b2
+        return output
+        #raise NotImplementedError("Exercise 010D: FeedForward.forward")
 
 
 class TransformerBlock(nn.Module):
@@ -144,7 +208,14 @@ class TransformerBlock(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         """Part E. h=x+attention(norm1(x)); return h+ffn(norm2(h))."""
         # TODO (010E)
-        raise NotImplementedError("Exercise 010E: TransformerBlock.forward")
+        norm1_x = self.norm1(x)
+        attention_output = self.attention(norm1_x)
+        h = x + attention_output
+        norm2_h = self.norm2(h)
+        ffn_output = self.ffn(norm2_h)
+        output = h + ffn_output
+        return output
+        #raise NotImplementedError("Exercise 010E: TransformerBlock.forward")
 
 
 class TinyGPT(nn.Module):
@@ -189,8 +260,24 @@ class TinyGPT(nn.Module):
         over self.blocks, final_norm, then project to vocabulary logits.
         """
         # TODO (010F)
-        raise NotImplementedError("Exercise 010F: TinyGPT.forward")
-
+        B, T = tokens.shape
+        if tokens.ndim != 2:
+            raise ValueError("tokens must have 2 dimensions [B, T]")
+        if tokens.dtype != torch.long:
+            raise ValueError("tokens must be of dtype torch.long")
+        if T < 1 or T > self.context_length:
+            raise ValueError(f"Sequence length T must be in [1, {self.context_length}]")
+        if (tokens < 0).any() or (tokens >= self.vocab_size).any():
+            raise ValueError(f"Token IDs must be in the range [0, {self.vocab_size - 1}]")
+        # Compute embeddings
+        token_embeddings = self.token_embedding[tokens]
+        position_embeddings = self.position_embedding[:T]
+        x = token_embeddings + position_embeddings
+        for block in self.blocks:
+            x = block(x)
+        x = self.final_norm(x)
+        logits = x @ self.output_weight + self.output_bias
+        return logits
 
 def train_step(
     model: TinyGPT, x: Tensor, y: Tensor, *,
@@ -206,13 +293,24 @@ def train_step(
     if not math.isfinite(grad_clip_norm) or grad_clip_norm <= 0:
         raise ValueError("grad_clip_norm must be finite and positive")
     # TODO (010G1)
-    raise NotImplementedError("Exercise 010G1: train_step")
+    optimizer.zero_grad(set_to_none=True)
+    logits = model(x)
+    loss = F.cross_entropy(logits.reshape(-1, model.vocab_size), y.reshape(-1))
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
+    optimizer.step()
+    return float(loss.item())
+    # raise NotImplementedError("Exercise 010G1: train_step")
 
 
 @torch.no_grad()
 def generate(
-    model: TinyGPT, prompt_ids: Sequence[int], num_new_tokens: int,
-    *, temperature: float = 1.0, seed: int = 11,
+    model: TinyGPT,
+    prompt_ids: Sequence[int],
+    num_new_tokens: int,
+    *,
+    temperature: float = 1.0,
+    seed: int = 11,
 ) -> list[int]:
     """Part G2. Autoregressive sampling with a fixed maximum context window.
 
@@ -222,5 +320,47 @@ def generate(
     The model sees at most C tokens, but returned list grows indefinitely.
     Preserve the original model train/eval mode if you change it.
     """
-    # TODO (010G2): validate prompt, num_new_tokens and temperature.
-    raise NotImplementedError("Exercise 010G2: generate")
+    # 1. Input Validation
+    if len(prompt_ids) == 0:
+        raise ValueError("prompt_ids cannot be empty")
+    if isinstance(num_new_tokens, bool) or not isinstance(num_new_tokens, int) or num_new_tokens < 0:
+        raise ValueError("num_new_tokens must be a non-negative integer")
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("temperature must be finite and positive")
+
+    device = model.token_embedding.device
+    prompt_tensor = torch.tensor(list(prompt_ids), dtype=torch.long, device=device)
+
+    if prompt_tensor.ndim != 1:
+        raise ValueError("prompt_ids must be a 1D sequence of integers")
+    if (prompt_tensor < 0).any() or (prompt_tensor >= model.vocab_size).any():
+        raise ValueError(f"prompt_ids must contain integers in the range [0, {model.vocab_size - 1}]")
+
+    # 2. Setup seeded CPU generator & preserve model mode
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+
+    was_training = model.training
+    model.eval()
+
+    # Keep a running Python list for the output, and a rolling [1, <=C] tensor for the model
+    generated_tokens = [int(t) for t in prompt_ids]
+    context = prompt_tensor[-model.context_length :].unsqueeze(0)  # Shape: [1, min(len(prompt), C)]
+
+    try:
+        for _ in range(num_new_tokens):
+            # Forward pass on at most C tokens: [1, T] -> [1, T, V] -> [V]
+            logits = model(context)[0, -1, :] / temperature
+            probs = torch.softmax(logits, dim=-1).cpu()
+
+            # Sample next token ID using the seeded CPU generator
+            next_token_id = int(torch.multinomial(probs, num_samples=1, generator=generator).item())
+            generated_tokens.append(next_token_id)
+
+            # Append new token and slice to keep at most model.context_length tokens
+            next_token_tensor = torch.tensor([[next_token_id]], dtype=torch.long, device=device)
+            context = torch.cat([context, next_token_tensor], dim=1)[:, -model.context_length :]
+    finally:
+        if was_training:
+            model.train()
+
+    return generated_tokens
